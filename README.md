@@ -50,6 +50,13 @@ python research/spot.py --train
 
 ## Cut your video
 
+Choose a half in the [browser](https://amoshu121.github.io/matchcut/), set the duration and select **Export CSV**. Use a video that starts at the same point as that half. The first command checks the list. The second renders each interval using its exact start and end times, including half-second boundaries.
+
+```sh
+python timeline.py --csv matchcut-0.csv
+python timeline.py --csv matchcut-0.csv --source half.mp4 --output reel.mp4
+```
+
 Pass the predicted timestamps for the corresponding half to [the renderer](timeline.py). These examples use sample times. The default five-second windows merge when they overlap. FFmpeg needs H.264 support. An existing output file will be preserved.
 
 ```sh

@@ -1,4 +1,5 @@
 """Plan and render highlights without loading the classifier."""
+import csv
 from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,8 +23,32 @@ def windows(events, width=5.0):
 
 
 def cut_video(source, events, output, width=5.0):
+    return render_spans(source, windows(events, width), output)
+
+
+def read_cuts(stream):
+    """Keep the exact endpoints from a chronological Matchcut browser export."""
+    rows = csv.DictReader(stream)
+    if not {"start_s", "end_s"}.issubset(rows.fieldnames or []):
+        raise ValueError("Expected start_s and end_s columns")
+    spans = []
+    for row in rows:
+        try:
+            start, end = float(row["start_s"]), float(row["end_s"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid timestamp on CSV line {rows.line_num}") from exc
+        if not (0 <= start < end and isfinite(end)):
+            raise ValueError(f"Invalid interval on CSV line {rows.line_num}")
+        if spans and start < spans[-1][1]:
+            raise ValueError(f"Overlapping or unordered cut on CSV line {rows.line_num}")
+        spans.append((start, end))
+    if not spans:
+        raise ValueError("The edit list is empty")
+    return spans
+
+
+def render_spans(source, spans, output):
     ffmpeg = os.getenv("FFMPEG_BINARY", "ffmpeg")
-    spans = windows(events, width)
     if not spans:
         return []
     command = [ffmpeg, "-nostdin", "-v", "error", "-n"]
@@ -46,11 +71,21 @@ def cut_video(source, events, output, width=5.0):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("seconds", nargs="+", type=float)
+    parser.add_argument("seconds", nargs="*", type=float)
+    parser.add_argument("--csv", type=Path, help="Edit list exported by the Matchcut demo")
     parser.add_argument("--source")
     parser.add_argument("--output", default="highlight.mp4")
     args = parser.parse_args()
+    if bool(args.seconds) == bool(args.csv):
+        parser.error("Provide either timestamps or --csv")
+    try:
+        if args.csv:
+            with args.csv.open(encoding="utf-8-sig", newline="") as stream:
+                spans = read_cuts(stream)
+        else:
+            spans = windows(args.seconds)
+    except (OSError, ValueError, csv.Error) as exc:
+        parser.error(str(exc))
     if args.source:
-        print(cut_video(args.source, args.seconds, args.output))
-    else:
-        print(windows(args.seconds))
+        render_spans(args.source, spans, args.output)
+    print(spans)

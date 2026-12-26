@@ -1,6 +1,7 @@
 const $=id=>document.getElementById(id),film=$('film'),canvas=$('chart');
 let samples, scores, selected=0, cuts=[], videoURL, end=null;
 const time=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(Math.floor(t%60)).padStart(2,'0');
+const edge=t=>time(t)+(Number.isInteger(t)?'':'.5');
 function draw(){
   if(!scores)return;
   const ratio=devicePixelRatio||1, w=canvas.clientWidth,h=canvas.clientHeight;
@@ -50,7 +51,7 @@ function update(){
   $('cards').replaceChildren();
   cuts.forEach(({start,stop,rank,peak},i)=>{
     const el=document.createElement('button');el.className='pick';
-    el.innerHTML='<span>CUT '+String(i+1).padStart(2,'0')+' · RANK '+rank+'</span><strong>'+time(start)+' – '+time(stop)+'</strong><div class="bar" style="--v:'+(100-(rank-1)*9)+'%"></div><span>Score '+scores[peak].toFixed(2)+'</span>';
+    el.innerHTML='<span>CUT '+String(i+1).padStart(2,'0')+' · RANK '+rank+'</span><strong>'+edge(start)+' – '+edge(stop)+'</strong><div class="bar" style="--v:'+(100-(rank-1)*9)+'%"></div><span>Score '+scores[peak].toFixed(2)+'</span>';
     el.onclick=()=>choose(i,true);$('cards').append(el)
   });
   choose(cuts.findIndex(c=>c.rank===1));
