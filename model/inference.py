@@ -57,7 +57,7 @@ class HighlightGenerator:
                 logits = self.model(batch).squeeze(-1)
                 probs = torch.sigmoid(logits)
             for sec, p in zip(batch_secs, probs.tolist()):
-                if p > threshold:
+                if p >= threshold:
                     shot_times.append(sec)
             batch_tensors.clear()
             batch_secs.clear()

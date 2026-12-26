@@ -1,7 +1,7 @@
 """在 test split 上评估已训练模型，报告 precision/recall/F1/AP 与 PR 曲线。
 
 用法（从仓库根目录）：
-    python model/evaluate.py
+    python -m model.evaluate
 依赖 config.py 中的 DEFAULT_MODEL_PATH 与 clip_dirs("test")。
 """
 import os
@@ -57,7 +57,7 @@ def evaluate(model_path=DEFAULT_MODEL_PATH, split="test", batch_size=32):
     all_labels = np.array(all_labels)
 
     threshold = load_threshold(model_path)
-    preds = all_probs > threshold
+    preds = all_probs >= threshold
 
     print(f"\n判定阈值: {threshold:.4f}")
     print(classification_report(all_labels, preds,

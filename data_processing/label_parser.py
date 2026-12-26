@@ -22,7 +22,12 @@ def load_labels(label_path):
     for ann in data['annotations']:
         if ann['label'].lower() in ['shots on target', 'goal']:
             half, time_sec = parse_game_time(ann['gameTime'])
-            shot_times[half].append(time_sec)
+            # position is measured in milliseconds relative to the start of this half.
+            position = ann.get("position")
+            if position is not None:
+                time_sec = float(position) / 1000
+            if half in shot_times and time_sec >= 0:
+                shot_times[half].append(time_sec)
     return shot_times
 
 
@@ -68,8 +73,9 @@ def generate_negative_clips(video_path, shot_times, output_dir, num_negatives=10
 
 # ------------------- 主流程 -------------------
 def process_all_matches(root_dir, output_base_dir):
-    for subdir, _, _ in os.walk(root_dir):
-        match_dirs = [d for d in glob(os.path.join(subdir, "* - * * * *"))]
+    for subdir, dirs, files in os.walk(root_dir):
+        dirs.sort()
+        match_dirs = [subdir] if "Labels-v2.json" in files else []
         for match_dir in match_dirs:
             label_path = os.path.join(match_dir, "Labels-v2.json")
             if not os.path.exists(label_path):
@@ -97,7 +103,12 @@ def process_all_matches(root_dir, output_base_dir):
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--split", choices=["train", "valid", "test"], default="train")
+    args = parser.parse_args()
+    random.seed(121)
     process_all_matches(
-        root_dir=str(SOCCERNET_DIR / "train"),
-        output_base_dir=str(CLIPS_ROOT / "train"),
+        root_dir=str(SOCCERNET_DIR / args.split),
+        output_base_dir=str(CLIPS_ROOT / args.split),
     )

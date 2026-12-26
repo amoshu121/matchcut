@@ -12,10 +12,13 @@ from data_processing.video_utils import SoccerNetDataset
 import json
 import numpy as np
 from sklearn.metrics import roc_curve, auc, confusion_matrix, precision_recall_curve
-from config import clip_dirs
+from config import clip_dirs, MODEL_DIR
 
 
 def train():
+    torch.manual_seed(121)
+    np.random.seed(121)
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
     # 初始化美观样式
     sns.set_style("whitegrid")
     plt.rcParams.update({
@@ -41,6 +44,7 @@ def train():
     train_dataset = SoccerNetDataset(
         shot_dir=train_shot_dir,
         non_shot_dir=train_non_shot_dir,
+        training=True,
         transform=clip_preprocess
     )
     valid_dataset = SoccerNetDataset(
@@ -49,6 +53,9 @@ def train():
         transform=clip_preprocess
     )
 
+    for split, dataset in (("train", train_dataset), ("valid", valid_dataset)):
+        if {label for _, label in dataset.samples} != {0, 1}:
+            raise ValueError(f"{split} needs examples of both classes")
     train_loader = DataLoader(
         train_dataset,
         batch_size=32,
@@ -66,7 +73,10 @@ def train():
 
     # 训练准备
 
-    optimizer = AdamW(model.parameters(), lr=1e-4, weight_decay=0.01)
+    optimizer = AdamW([
+        {"params": [p for p in model.clip_model.parameters() if p.requires_grad], "lr": 1e-5},
+        {"params": model.classifier.parameters(), "lr": 1e-4},
+    ], weight_decay=0.01)
     # 按训练集实际正负比计算 pos_weight = n_neg / n_pos，而非写死
     n_pos = sum(1 for _, label in train_dataset.samples if label == 1)
     n_neg = len(train_dataset.samples) - n_pos
@@ -98,6 +108,7 @@ def train():
             outputs = outputs.squeeze(-1)
             loss = criterion(outputs, labels)
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
 
             # 计算准确率
@@ -141,10 +152,10 @@ def train():
                 all_preds.extend(torch.sigmoid(outputs).cpu().numpy())
                 all_labels.extend(labels.cpu().numpy())
 
-                total_valid_loss += loss.item()
+                total_valid_loss += loss.item() * labels.size(0)
 
             # 记录验证指标
-            epoch_valid_loss = total_valid_loss / len(valid_loader)
+            epoch_valid_loss = total_valid_loss / valid_total
             epoch_valid_acc = valid_correct / valid_total
             valid_losses.append(epoch_valid_loss)
             valid_accuracies.append(epoch_valid_acc)
@@ -155,7 +166,17 @@ def train():
         # 保存最佳模型
         if epoch_valid_loss < best_valid_loss:
             best_valid_loss = epoch_valid_loss
-            torch.save(model.state_dict(), f"best_model_{timestamp}.pth")
+            best_preds, best_labels = list(all_preds), list(all_labels)
+            best_epoch = epoch + 1
+            precision, recall, thresholds = precision_recall_curve(best_labels, best_preds)
+            f1 = 2 * precision[:-1] * recall[:-1] / (precision[:-1] + recall[:-1] + 1e-8)
+            index = int(np.argmax(f1))
+            threshold = float(thresholds[index])
+            torch.save(model.state_dict(), MODEL_DIR / "best_model.pth")
+            info = {"threshold": threshold, "f1": float(f1[index]),
+                    "epoch": best_epoch, "timestamp": timestamp}
+            with (MODEL_DIR / "best_threshold.json").open("w") as f:
+                json.dump(info, f, indent=2)
             print("Best model saved!")
 
         # 打印epoch总结
@@ -190,6 +211,7 @@ def train():
     plt.savefig(f"training_curves_{timestamp}.png", bbox_inches='tight', transparent=True)
     plt.close()
 
+    all_preds, all_labels = best_preds, best_labels
     # 绘制ROC曲线
     fpr, tpr, _ = roc_curve(all_labels, all_preds)
     roc_auc = auc(fpr, tpr)
@@ -207,7 +229,7 @@ def train():
     plt.close()
 
     # 绘制混淆矩阵
-    cm = confusion_matrix(all_labels, np.array(all_preds) > 0.5)
+    cm = confusion_matrix(all_labels, np.array(all_preds) >= threshold)
     plt.figure(figsize=(6, 6))
     sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', cbar=False,
                 xticklabels=['Non-Shot', 'Shot'], yticklabels=['Non-Shot', 'Shot'])
@@ -217,23 +239,7 @@ def train():
     plt.savefig(f"confusion_matrix_{timestamp}.png", bbox_inches='tight', transparent=True)
     plt.close()
 
-    # 在验证集上按 F1 选取最优判定阈值，写入 best_threshold.json 供推理加载
-    # 注意：all_preds 来自最后一个 epoch 的验证输出；如需与"最佳 loss"的模型严格对齐，
-    # 可在加载 best_model 后重新在验证集上评估再选阈值。
-    precision, recall, thresholds = precision_recall_curve(all_labels, all_preds)
-    if len(thresholds) > 0:
-        f1 = 2 * precision[:-1] * recall[:-1] / (precision[:-1] + recall[:-1] + 1e-8)
-        best_idx = int(np.argmax(f1))
-        best_threshold = float(thresholds[best_idx])
-        best_f1 = float(f1[best_idx])
-    else:
-        best_threshold, best_f1 = 0.5, 0.0
-    with open("best_threshold.json", "w", encoding="utf-8") as f:
-        json.dump({"threshold": best_threshold, "f1": best_f1, "timestamp": timestamp}, f)
-    print(f"最优验证阈值(F1): {best_threshold:.4f} (F1={best_f1:.4f}) -> best_threshold.json")
-
-    print("Training completed and visualizations saved.")
-    print("提示: 将 best_model_*.pth 与 best_threshold.json 一并放到 MODEL_DIR，推理会自动读取阈值。")
+    print(f"Best validation epoch {best_epoch}, F1 threshold {threshold:.4f} in {MODEL_DIR}")
 
 
 if __name__ == "__main__":

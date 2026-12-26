@@ -23,3 +23,5 @@ jobs:
           node-version: '24'
       - run: npm install --ignore-scripts --no-fund --no-audit && npm run build
         working-directory: app/frontend
+      - run: python -m unittest test_spot
+      - run: python -m compileall -q model data_processing research

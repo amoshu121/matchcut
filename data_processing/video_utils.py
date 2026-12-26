@@ -7,7 +7,7 @@ from PIL import Image
 
 
 class SoccerNetDataset(Dataset):
-    def __init__(self, shot_dir, non_shot_dir, transform=None, cache_path=None):
+    def __init__(self, shot_dir, non_shot_dir, transform=None, cache_path=None, training=False):
         """
         shot_dir / non_shot_dir: 正/负样本片段目录
         transform: CLIP 预处理
@@ -15,6 +15,7 @@ class SoccerNetDataset(Dataset):
                     避免每次启动都逐个 VideoCapture 打开 6000+ 片段。
         """
         self.transform = transform
+        self.training = training
 
         if cache_path and os.path.exists(cache_path):
             with open(cache_path, "r", encoding="utf-8") as f:
@@ -25,7 +26,9 @@ class SoccerNetDataset(Dataset):
         valid_extensions = ('.mp4', '.mkv', '.avi')
         self.samples = []
         for directory, label in ((shot_dir, 1), (non_shot_dir, 0)):
-            for root, _, files in os.walk(directory):
+            for root, dirs, files in os.walk(directory):
+                dirs.sort()
+                files.sort()
                 for file in files:
                     if not file.lower().endswith(valid_extensions):
                         continue
@@ -52,7 +55,11 @@ class SoccerNetDataset(Dataset):
         # 直接 seek 到随机一帧，避免解码整段视频
         frame = None
         if total > 0:
-            target = int(torch.randint(0, total, (1,)).item())
+            target = total // 2
+            if self.training:
+                # Positive clips are centered on the annotation. Do not sample the entire lead-in.
+                first, last = (total // 4, total - total // 4) if label else (0, total)
+                target = int(torch.randint(first, last, (1,)).item())
             cap.set(cv2.CAP_PROP_POS_FRAMES, target)
             ret, frame = cap.read()
             if not ret:
@@ -69,6 +76,8 @@ class SoccerNetDataset(Dataset):
 
         frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         image = Image.fromarray(frame)
+        if self.training and torch.rand(()).item() < .5:
+            image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
         if self.transform:
             image = self.transform(image)
         return image, torch.tensor(label, dtype=torch.float32)
