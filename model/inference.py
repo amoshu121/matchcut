@@ -11,8 +11,15 @@ from config import DEFAULT_MODEL_PATH
 
 
 class HighlightGenerator:
-    def __init__(self, model_path=DEFAULT_MODEL_PATH, batch_size=32):
+    def __init__(self, model_path=DEFAULT_MODEL_PATH, batch_size=32, adapter=None, cache=None):
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.batch_size = batch_size
+        if adapter:
+            from model.keyframes import KeyframeClassifier
+            self.model = KeyframeClassifier(adapter, cache).to(self.device)
+            self.preprocess = self.model.preprocess
+            self.threshold = self.model.threshold
+            return
         self.model = FineTunedCLIP().to(self.device)
         # map_location 兼容 CPU/GPU；weights_only 规避 PyTorch 2.6 默认值变更告警（权重是 state_dict）
         self.model.load_state_dict(
@@ -20,7 +27,6 @@ class HighlightGenerator:
         )
         self.model.eval()
         self.preprocess = self.model.preprocess
-        self.batch_size = batch_size
         # 推理阈值：优先读取与模型同目录的 best_threshold.json，否则回退到 0.5（与训练评估一致）
         self.threshold = self._load_threshold(model_path, default=0.5)
 
@@ -91,9 +97,14 @@ if __name__ == "__main__":
     parser.add_argument("video")
     parser.add_argument("output")
     parser.add_argument("--model", default=DEFAULT_MODEL_PATH)
+    parser.add_argument("--adapter", help="Use the fine-tuned CLIP adapter instead of a full checkpoint")
+    parser.add_argument("--cache", help="CLIP weights directory")
+    parser.add_argument("--threshold", type=float, help="Override the validation threshold for screening")
     args = parser.parse_args()
-    generator = HighlightGenerator(args.model)
-    shots = generator.detect_shots(args.video)
+    if args.threshold is not None and not 0 <= args.threshold <= 1:
+        parser.error("threshold must be in [0, 1]")
+    generator = HighlightGenerator(args.model, adapter=args.adapter, cache=args.cache)
+    shots = generator.detect_shots(args.video, threshold=args.threshold)
     if not shots:
         raise SystemExit("No shots detected")
     generator.generate_highlight(args.video, shots, args.output)

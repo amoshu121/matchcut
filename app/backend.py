@@ -7,6 +7,7 @@ import threading
 from datetime import datetime, timedelta
 from flask import Flask, request, jsonify, send_file, render_template, make_response
 from model.inference import HighlightGenerator
+from config import DEFAULT_MODEL_PATH
 import uuid
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
@@ -53,7 +54,11 @@ def get_generator():
         with _generator_lock:
             if _generator is None:
                 logger.info("Loading HighlightGenerator (one-time)...")
-                _generator = HighlightGenerator()
+                if DEFAULT_MODEL_PATH.is_file() or "MODEL_PATH" in os.environ:
+                    _generator = HighlightGenerator()
+                else:
+                    weights = Path(__file__).resolve().parents[1] / "weights" / "frozen.pt"
+                    _generator = HighlightGenerator(adapter=weights, cache=os.getenv("CLIP_CACHE"))
                 logger.info("HighlightGenerator ready.")
     return _generator
 
