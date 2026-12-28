@@ -2,7 +2,7 @@
 
 Rank likely shots and goals, review the strongest moments on a match timeline and turn selected timestamps into a highlight reel.
 
-**[▶ Review six match halves](https://amoshu121.github.io/matchcut/)**　 · 　[CLIP weights](#clip-keyframe-classification)　 · 　[Quick start](#run-the-trained-ranker)　 · 　[Checks](https://github.com/amoshu121/matchcut/actions/workflows/checks.yml)
+**[▶ Review six match halves](https://amoshu121.github.io/matchcut/)**　 · 　[Train CLIP in Colab](https://colab.research.google.com/github/amoshu121/matchcut/blob/main/train.ipynb)　 · 　[CLIP results](#clip-keyframe-classification)　 · 　[Checks](https://github.com/amoshu121/matchcut/actions/workflows/checks.yml)
 
 [![Matchcut timeline with five ranked cuts from the first half of Paris SG vs Dijon](docs/preview.png)](https://amoshu121.github.io/matchcut/)
 
@@ -10,14 +10,16 @@ Rank likely shots and goals, review the strongest moments on a match timeline an
 
 ## Held-out results
 
-How much context does a shot detector need? Both models use the first 128 components of the same [SoccerNet PCA features](https://huggingface.co/datasets/SoccerNet/SN-Features). The baseline scores one frame per second. The temporal model pools six windows spanning eight seconds before and fifteen seconds after the candidate, and measures changes between adjacent windows.
+How many clips does an editor have to check? The full-match experiment ranks shots on target and goals in **12 held-out games** with 168 labeled events. Each half contributes up to five candidates.
 
-| Model | Per-second AP ↑ | Hits / 120 | Precision at 5 per half | Event recall |
-| --- | ---: | ---: | ---: | ---: |
-| Single frame | 0.0904 | 23 | 19.2% | 13.7% |
-| **Temporal ranker** | **0.1577** | **38** | **31.7%** | **22.6%** |
+| Model | Per-second AP ↑ | Clips | Hits | False alarms | Precision | Event recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single frame | 0.0904 | 120 | 23 | 97 | 19.2% | 13.7% |
+| Temporal windows | 0.1577 | 120 | 38 | 82 | 31.7% | 22.6% |
+| **Windows + temporal CNN** | **0.1943** | 120 | **40** | 80 | 33.3% | **23.8%** |
+| Same model, filter weak peaks | 0.1943 | 78 | 28 | **50** | **35.9%** | 16.7% |
 
-With the same review budget, the temporal model found **15 more events**. It still missed 130 of the 168 labeled events, so human review remains useful. It needs future frames and is intended for recorded footage.
+The demo uses the combined model. Turn on **Filter weak peaks** to review fewer candidates. In this sample that saved 42 reviews, losing 12 hits and removing 30 false alarms. Some halves had no surviving peaks. The default model still missed 128 events. It needs future frames and is intended for reviewing recorded games.
 
 <details>
 <summary><b>Dataset, split and evaluation protocol</b></summary>
@@ -26,26 +28,28 @@ With the same review budget, the temporal model found **15 more events**. It sti
 - The [downloader](research/download.py) pins both revisions, sorts complete matches, shuffles with seed 121 and selects 60 games. Both halves stay together. The first 36 games train the models, the next 12 choose regularization by validation AP and the final 12 measure performance. This is an independent split of public data, not an official challenge score.
 - Both logistic regressions train on all positive seconds and a seeded 14% sample of negative seconds, with balanced class weights. Per-second average precision counts seconds within two seconds of a goal or shot on target as positive.
 - Each test half contributes five peaks separated by at least 12 seconds. A hit consumes the nearest unmatched annotation within five seconds. The model score is a logit. The reported AP is calculated before peak selection.
-- [Metrics](research/results.json) · [Scoring code](research/spot.py) · [Tests](test_spot.py)
+- The first two runs use 128 PCA components. Temporal windows cover eight seconds before and fifteen seconds after a candidate. The convolutional network uses 256 components and an auxiliary task that includes shots off target. Validation AP selected epoch 5 of 18 and equal weights for the two temporal models. The filter retained at least 85% of validation hits. On the test set it retained 70%. These follow-up comparisons reuse the same test games.
+- [Original metrics](research/results.json) · [Per-game comparisons](weights/sequence.json) · [Training](research/sequence.py) · [Scoring](research/select_cuts.py)
 
 </details>
 
 ## Run the trained ranker
 
-Use Python 3.12 and a SoccerNet `ResNET_TF2_PCA512.npy` file sampled at 2 Hz. The [fitted head](research/ranker.npz) contains only NumPy coefficients and an intercept. It prints five timestamps in seconds.
+Use Python 3.12 and a SoccerNet `ResNET_TF2_PCA512.npy` file sampled at 2 Hz. The ensemble uses the [window model](research/ranker.npz) and [trained temporal network](weights/sequence.pt). It prints timestamps in seconds. Omit `--selective` for the default five peaks.
 
 ```sh
-python -m pip install numpy
-python research/spot.py --features 1_ResNET_TF2_PCA512.npy --limit 5
+python -m pip install numpy torch scikit-learn
+python -m research.select_cuts --features 1_ResNET_TF2_PCA512.npy --selective
 python -m unittest test_spot test_timeline
 ```
 
-To reproduce the comparison, run the following commands from the repository root. The download uses about 1.4 GB. Training regenerates the ranker, results and the first six test-half score traces.
+To reproduce the comparison, run the following commands from the repository root. The download uses about 1.4 GB. The last step checks the per-game counts against the saved report and generates the six demo traces.
 
 ```sh
-python -m pip install scikit-learn
 python research/download.py
 python research/spot.py --train
+python -m research.sequence
+python -m research.select_cuts --demo
 ```
 
 ## Cut your video
@@ -66,11 +70,11 @@ python timeline.py 1 8 10 --source match.mp4 --output highlights.mp4
 
 ## CLIP keyframe classification
 
-For a local video, try the [rank-16 adapter](weights/keyframes.pt) with OpenAI CLIP ViT-B/32. The program scores one frame per second, merges overlapping windows and calls FFmpeg. The model learned from annotated action frames. Ordinary play can generate many false positives, so review the candidates before using the reel.
+For a short review list, the [frozen CLIP head](weights/frozen.pt) supports a validation threshold of 0.657873. On annotated action frames this reduced false alarms from 81 to 25 and hits from 52 to 28. The program samples once per second. The optional spacing and total clip limit below further restrict a local video. Ordinary play can generate many false positives, so review the candidates before using the reel.
 
 ```sh
 python -m pip install -r requirements.txt
-python -m model.inference match.mp4 highlights.mp4 --adapter weights/keyframes.pt
+python -m model.inference match.mp4 highlights.mp4 --adapter weights/frozen.pt --threshold 0.657873 --spacing 12 --max-cuts 10
 ```
 
 ### What the model learned
@@ -82,8 +86,34 @@ We used 1,799 live action frames from [SoccerNet V3](https://huggingface.co/data
 | [Frozen CLIP + trained head](weights/frozen.pt) | 68.75% | 39.10% | 73.24% | 0.510 | 0.432 |
 | [CLIP + rank-16 update](weights/keyframes.pt) | 68.13% | 38.69% | 74.65% | 0.510 | 0.422 |
 | [CLIP + auxiliary action labels](weights/multitask.pt) | 61.88% | 35.59% | 88.73% | 0.508 | 0.383 |
+| [Frozen image probe](weights/prompts.json) | 69.69% | 38.98% | 64.79% | 0.487 | 0.429 |
+| [Frozen image + text probe](weights/prompts.json) | 70.63% | 41.61% | 80.28% | 0.548 | 0.438 |
+| [Both encoders fine-tuned](weights/joint.json) | 69.06% | 39.23% | 71.83% | 0.507 | 0.442 |
 
-**The trade-off.** On 320 test frames from ten games, the frozen classifier caught 52 of 71 positives with 81 false alarms. Fine-tuning caught 53 with 84 false alarms. The follow-up multitask run caught 63 with 114 false alarms. The frozen classifier had the highest test AP. An always-negative rule reaches 77.81% accuracy here while missing every shot. These scores cannot be compared directly with the full-half spotting results above.
+**The trade-off.** On 320 test frames from ten games there are just 71 positives. An always-negative rule reaches 77.81% accuracy while missing every shot. The joint model improved test AP by 0.010 over the frozen head. At the displayed thresholds it lost one hit and removed two false alarms. One action frame per event cannot measure the number of false cuts in a full match.
+
+### What did the text encoder add?
+
+The [probe experiment](model/prompt_probe.py) pairs each image with twelve football descriptions, each phrased three ways. Adding their similarities to the frozen image features produced 57 hits and 80 false alarms, compared with 46 hits and 72 false alarms for the same image-only probe. Language helped recall but also increased false alarms in this comparison.
+
+The [joint run](model/joint.py) trained **both** ViT-B/32 encoders for eight epochs on a T4. It aligned images to seven action descriptions and also trained a binary objective for goals or shots on target. Three prompt templates were averaged at evaluation. Validation AP selected epoch 4. The deployment copy stores the visual tower and seven learned text prototypes. The full optimizer checkpoint also contains the text tower.
+
+| Validation rule | Model | Hits | False alarms | Misses | Test precision | Test recall |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Recall ≥ 70% | Frozen | 52 | 81 | 19 | 39.1% | 73.2% |
+| Recall ≥ 70% | Joint | 51 | 79 | 20 | 39.2% | 71.8% |
+| False positive rate ≤ 15% | Frozen | 32 | 46 | 39 | 41.0% | 45.1% |
+| False positive rate ≤ 15% | Joint | 30 | 39 | 41 | 43.5% | 42.3% |
+| False positive rate ≤ 10% | Frozen | 28 | 25 | 43 | 52.8% | 39.4% |
+| False positive rate ≤ 10% | Joint | 27 | 30 | 44 | 47.4% | 38.0% |
+
+The validation rules use 206 frames, including 167 negatives. Test rates can differ. For example, the joint model's 15% rule yielded 39 false alarms among 249 negatives (15.7%). Use the frozen head for the stricter setting. [Baseline metrics](weights/screening.json) · [Joint metrics](weights/screening-joint.json) · [Threshold code](model/screening.py)
+
+To reproduce the joint model, run the [Colab notebook](train.ipynb), extract the downloaded archive, and use the following command. The threshold applies to the joint model trained in this run. Use your own validation threshold after retraining. The clip limit applies to the entire video.
+
+```sh
+python -m model.inference match.mp4 highlights.mp4 --joint football/joint.pt --threshold 0.3088221848 --spacing 12 --max-cuts 10
+```
 
 For a shorter review list, use `--threshold 0.716872` with `keyframes.pt`. This validation F0.5 threshold reduced false alarms from 84 to 22 while cutting true positives from 53 to 15. The default threshold favors F1. The follow-up experiments reused the same test set after the initial comparison, so their results are exploratory.
 
@@ -98,6 +128,8 @@ python -m model.keyframes data/actions
 python -m model.train_keyframes data/actions
 python -m model.multitask data/actions
 python -m model.review_thresholds data/actions
+python -m model.prompt_probe data/actions
+python -m model.screening data/actions --weights weights
 python -m unittest test_keyframes
 ```
 
@@ -111,7 +143,7 @@ The 20-epoch comparison caches frozen activations, then trains a normalized clas
 
 ## Train the separate CLIP video classifier
 
-The raw-video path uses CLIP ViT-B/32 and your own fine-tuned weights. The measurements above apply only to the ResNet feature ranker. CLIP training now uses center-biased positive sampling, random flips, a lower backbone learning rate and gradient clipping. Validation uses fixed center frames. The F1 threshold and model weights are saved from the same best validation-loss epoch.
+The raw-video training path uses CLIP ViT-B/32 and your own clips. It has no reported holdout score here. Training uses center-biased positive sampling, random flips, a lower backbone learning rate and gradient clipping. Validation uses fixed center frames. The F1 threshold and model weights are saved from the same best validation-loss epoch.
 
 Install Git, FFmpeg and ffprobe. Prepare your authorized match data under `data/SoccerNet/{train,valid,test}` or supply clips under `data/clips/{train,valid,test}/{shot,non_shot}/`. Keep complete matches in a single split.
 
