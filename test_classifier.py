@@ -5,7 +5,7 @@ import unittest
 import torch
 from torch import nn
 from model import FineTunedCLIP
-from model.inference import HighlightGenerator
+from model.inference import HighlightGenerator, select_peaks
 from app.backend import app
 
 
@@ -21,6 +21,15 @@ class DummyEncoder(nn.Module):
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_separate_confident_peaks(self):
+        candidates = [(20, .91), (19, .83), (8, .90), (34, .72)]
+        self.assertEqual(select_peaks(candidates, 12, 2), [8, 20])
+        self.assertEqual(select_peaks(candidates), [8, 19, 20, 34])
+        self.assertEqual(select_peaks([(5, .8), (3, .8)], 6), [3])
+        self.assertEqual(select_peaks([], 1), [])
+        with self.assertRaises(ValueError):
+            select_peaks(candidates, -1)
+
     def test_visual_freezing(self):
         encoder = DummyEncoder()
         fake = SimpleNamespace(load=lambda *args, **kwargs: (encoder, None))

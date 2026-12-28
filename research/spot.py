@@ -124,7 +124,9 @@ def train(temporal):
             scores = predict(x, weights)
             samples.append(dict(name=names[48+j//2].split("/")[-1], half=1+j%2,
                                 scores=np.round(scores, 5).tolist()))
-        (BASE / "docs" / "scores.json").write_text(json.dumps(samples, separators=(",", ":")))
+        folder = BASE / "outputs"
+        folder.mkdir(exist_ok=True)
+        (folder / "baseline-scores.json").write_text(json.dumps(samples, separators=(",", ":")))
     return metrics
 
 

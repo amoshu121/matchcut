@@ -9,7 +9,6 @@ from torch.nn import functional as F
 from torch.utils.data import Dataset, DataLoader
 from torchvision import transforms
 from PIL import Image
-import clip
 from sklearn.metrics import average_precision_score
 from .keyframes import preprocess
 from .train_keyframes import split_games, measure
@@ -87,6 +86,7 @@ def save(obj, path):
 
 
 def main(folder, out, epochs, batch, workers):
+    import clip
     if not torch.cuda.is_available():
         raise SystemExit("Select a GPU runtime before launching full fine-tuning")
     device = 'cuda'
@@ -150,7 +150,7 @@ def main(folder, out, epochs, batch, workers):
             best=ap
             # All training is float32 with AMP. Keep the deployment copy compact.
             save(dict(visual={k:v.detach().cpu().half() for k,v in net.visual.state_dict().items()},
-                      prototypes=text.cpu(),scale=float(net.logit_scale.exp().clamp(max=100)),
+                      prototypes=text.cpu(),scale=float(net.logit_scale.detach().exp().clamp(max=100)),
                       epoch=epoch+1,threshold=threshold),checkpoint)
         save(dict(net=net.state_dict(),opt=opt.state_dict(),schedule=schedule.state_dict(),
                   scale=scaler.state_dict(),epoch=epoch+1,epochs=epochs,history=history,best=best,

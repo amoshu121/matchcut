@@ -39,14 +39,23 @@ function choose(i,play=false){
 function update(){
   if(!scores)return;
   const count=+$('count').value,width=+$('width').value;
-  $('n').textContent=count;$('seconds').textContent=width+'s';
+  const strict=$('strict').checked;
+  const cutoff=samples[+$('fixture').value].cut;
+  if(videoURL){film.pause();end=null}
+  $('seconds').textContent=width+'s';
   const order=scores.map((s,i)=>i).sort((a,b)=>scores[b]-scores[a]);
   cuts=[];
   for(const peak of order){
+    if(strict && scores[peak]<cutoff)break;
     if(cuts.every(c=>Math.abs(c.peak-peak)>=12))cuts.push({peak,start:Math.max(0,peak-width/2),stop:Math.min(scores.length,peak+width/2),rank:cuts.length+1});
     if(cuts.length===count)break;
   }
   cuts.sort((a,b)=>a.peak-b.peak);
+  $('n').textContent=strict?cuts.length+'/'+count:count;
+  $('tradeoff').textContent=count===5?
+    (strict?'12 test matches · 28 hits and 50 false alarms. Lower recall.':'12 test matches · 40 hits and 80 false alarms at five cuts per half.'):
+    'The evaluation used a limit of five candidates per half.';
+  $('export').disabled=!cuts.length;
   $('duration').textContent=time(cuts.reduce((a,c)=>a+c.stop-c.start,0));
   $('cards').replaceChildren();
   cuts.forEach(({start,stop,rank,peak},i)=>{
@@ -54,7 +63,12 @@ function update(){
     el.innerHTML='<span>CUT '+String(i+1).padStart(2,'0')+' · RANK '+rank+'</span><strong>'+edge(start)+' – '+edge(stop)+'</strong><div class="bar" style="--v:'+(100-(rank-1)*9)+'%"></div><span>Score '+scores[peak].toFixed(2)+'</span>';
     el.onclick=()=>choose(i,true);$('cards').append(el)
   });
-  choose(cuts.findIndex(c=>c.rank===1));
+  if(cuts.length)choose(cuts.findIndex(c=>c.rank===1));
+  else{
+    selected=-1;$('focus').textContent='NO PEAK ABOVE CUTOFF';
+    $('cards').textContent='No cuts passed the filter. Turn it off to review weaker candidates.';
+    draw();
+  }
 }
 function load(){
   const item=samples[+$('fixture').value];scores=item.scores;
@@ -66,10 +80,11 @@ function load(){
   update()
 }
 $('count').oninput=$('width').oninput=update;
+$('strict').onchange=update;
 $('fixture').onchange=load;
 window.addEventListener('resize',draw);
 canvas.onclick=e=>{
-  if(!scores)return;
+  if(!scores||!cuts.length)return;
   const t=e.offsetX/canvas.clientWidth*scores.length;
   choose(cuts.reduce((best,c,i)=>Math.abs(c.peak-t)<Math.abs(cuts[best].peak-t)?i:best,0),true)
 };
@@ -82,7 +97,7 @@ $('video').onchange=e=>{
 };
 film.ontimeupdate=()=>{if(end!==null&&film.currentTime>=end){film.pause();end=null}};
 $('export').onclick=()=>{
-  if(!scores)return;
+  if(!scores||!cuts.length)return;
   const lines=cuts.map(c=>[c.start,c.stop,c.peak,c.rank,scores[c.peak]].join(','));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['start_s,end_s,peak_s,rank,logit\n'+lines.join('\n')+'\n'],{type:'text/csv'}));a.download='matchcut-'+$('fixture').value+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
 };

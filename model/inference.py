@@ -10,6 +10,21 @@ from timeline import cut_video
 from config import DEFAULT_MODEL_PATH
 
 
+def select_peaks(candidates, spacing=0, limit=None):
+    """Select by decreasing confidence and return retained seconds in playback order."""
+    if spacing < 0 or (limit is not None and limit < 1):
+        raise ValueError("Use a nonnegative spacing and a positive limit")
+    if not spacing and limit is None:
+        return sorted(sec for sec, _ in candidates)
+    selected = []
+    for sec, score in sorted(candidates, key=lambda item: (-item[1], item[0])):
+        if all(abs(sec - other) >= spacing for other in selected):
+            selected.append(sec)
+            if len(selected) == limit:
+                break
+    return sorted(selected)
+
+
 class HighlightGenerator:
     def __init__(self, model_path=DEFAULT_MODEL_PATH, batch_size=32, adapter=None, cache=None, joint=None):
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -45,7 +60,7 @@ class HighlightGenerator:
         except (OSError, KeyError, ValueError, TypeError):
             return default
 
-    def detect_shots(self, video_path, threshold=None):
+    def detect_shots(self, video_path, threshold=None, spacing=0, limit=None):
         """按秒采样帧并分批推理，返回被判为射门的秒位列表。"""
         if threshold is None:
             threshold = self.threshold
@@ -70,7 +85,7 @@ class HighlightGenerator:
                 probs = torch.sigmoid(logits)
             for sec, p in zip(batch_secs, probs.tolist()):
                 if p >= threshold:
-                    shot_times.append(sec)
+                    shot_times.append((sec, p))
             batch_tensors.clear()
             batch_secs.clear()
 
@@ -90,7 +105,7 @@ class HighlightGenerator:
 
         flush()
         cap.release()
-        return sorted(shot_times)
+        return select_peaks(shot_times, spacing, limit)
 
 
     def generate_highlight(self, video_path, shot_times, output_path, clip_duration=5.0):
@@ -108,11 +123,15 @@ if __name__ == "__main__":
     variant.add_argument("--joint", help="Use a visual and text prototype checkpoint from model.joint")
     parser.add_argument("--cache", help="CLIP weights directory")
     parser.add_argument("--threshold", type=float, help="Override the validation threshold for screening")
+    parser.add_argument("--spacing", type=int, default=0, help="Minimum seconds between selected peaks")
+    parser.add_argument("--max-cuts", type=int, help="Keep at most this many peaks for the entire video")
     args = parser.parse_args()
+    if args.spacing < 0 or (args.max_cuts is not None and args.max_cuts < 1):
+        parser.error("Use --spacing >= 0 and --max-cuts >= 1")
     if args.threshold is not None and not 0 <= args.threshold <= 1:
         parser.error("threshold must be in [0, 1]")
     generator = HighlightGenerator(args.model, adapter=args.adapter, cache=args.cache, joint=args.joint)
-    shots = generator.detect_shots(args.video, threshold=args.threshold)
+    shots = generator.detect_shots(args.video, threshold=args.threshold, spacing=args.spacing, limit=args.max_cuts)
     if not shots:
         raise SystemExit("No shots detected")
     generator.generate_highlight(args.video, shots, args.output)
