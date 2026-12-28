@@ -11,9 +11,15 @@ from config import DEFAULT_MODEL_PATH
 
 
 class HighlightGenerator:
-    def __init__(self, model_path=DEFAULT_MODEL_PATH, batch_size=32, adapter=None, cache=None):
+    def __init__(self, model_path=DEFAULT_MODEL_PATH, batch_size=32, adapter=None, cache=None, joint=None):
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.batch_size = batch_size
+        if joint:
+            from model.joint import JointClassifier
+            self.model = JointClassifier(joint, cache).to(self.device)
+            self.preprocess = self.model.preprocess
+            self.threshold = self.model.threshold
+            return
         if adapter:
             from model.keyframes import KeyframeClassifier
             self.model = KeyframeClassifier(adapter, cache).to(self.device)
@@ -97,13 +103,15 @@ if __name__ == "__main__":
     parser.add_argument("video")
     parser.add_argument("output")
     parser.add_argument("--model", default=DEFAULT_MODEL_PATH)
-    parser.add_argument("--adapter", help="Use the fine-tuned CLIP adapter instead of a full checkpoint")
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--adapter", help="Use the fine-tuned CLIP adapter instead of a full checkpoint")
+    variant.add_argument("--joint", help="Use a visual and text prototype checkpoint from model.joint")
     parser.add_argument("--cache", help="CLIP weights directory")
     parser.add_argument("--threshold", type=float, help="Override the validation threshold for screening")
     args = parser.parse_args()
     if args.threshold is not None and not 0 <= args.threshold <= 1:
         parser.error("threshold must be in [0, 1]")
-    generator = HighlightGenerator(args.model, adapter=args.adapter, cache=args.cache)
+    generator = HighlightGenerator(args.model, adapter=args.adapter, cache=args.cache, joint=args.joint)
     shots = generator.detect_shots(args.video, threshold=args.threshold)
     if not shots:
         raise SystemExit("No shots detected")
